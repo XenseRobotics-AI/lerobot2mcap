@@ -24,10 +24,10 @@ class ConverterConfig:
     """Settings for MCAP files produced by this repository's ``lerobot2mcap``.
 
     ``fps``, ``task`` and ``robot_type`` are overrides. Left at ``None``, the
-    values lerobot2mcap embedded in the MCAP (the source dataset's
-    ``meta/info.json`` and the episode's task texts) are used; only an MCAP that
-    carries none falls back to the module defaults, with ``fps`` then inferred
-    from the state timestamps.
+    values embedded in the MCAP are used; for XTac, task text falls back from
+    ``prompt`` to ``task_name`` to ``task_id``. Only an MCAP that carries none
+    falls back to the module defaults, with ``fps`` then inferred from the state
+    timestamps.
     """
 
     dialect: str = DIALECT_XTAC
@@ -41,6 +41,8 @@ class ConverterConfig:
     max_sync_gap_frames: float = 1.5
     task: str | None = None
     robot_type: str | None = None
+    image_writer_threads: int = 0
+    encoder_threads: int | None = None
 
     def __post_init__(self) -> None:
         if self.dialect not in DIALECTS:
@@ -56,6 +58,10 @@ class ConverterConfig:
             raise ValueError("fps must be greater than zero")
         if self.max_sync_gap_frames <= 0:
             raise ValueError("max_sync_gap_frames must be greater than zero")
+        if self.image_writer_threads < 0:
+            raise ValueError("image_writer_threads must not be negative")
+        if self.encoder_threads is not None and self.encoder_threads <= 0:
+            raise ValueError("encoder_threads must be greater than zero")
 
     def video_feature_name(self, topic: str) -> str | None:
         normalized = normalize_topic(topic)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import json
 import logging
 import math
 import re
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any, Callable, Protocol, Sequence
 
 import numpy as np
+from xense_dataset_convert._lerobot_writer import writer_parallelism_kwargs
 
 from .config import DEFAULT_ROBOT_TYPE, DEFAULT_TASK, DIALECT_XTAC, ConverterConfig
 from .reader import EpisodeData, McapEpisodeReader, TimedArray
@@ -275,6 +277,34 @@ def source_video_codec(episode: EpisodeData) -> str | None:
     return None
 
 
+def _write_task_metadata(
+    output_root: Path, manifests: Sequence[dict[str, Any] | None]
+) -> None:
+    """Restore optional source task identities carried in episode attachments."""
+    if not any(
+        manifest and any(manifest.get(key) is not None for key in ("task_id", "task_name", "prompt"))
+        for manifest in manifests
+    ):
+        return
+    path = Path(output_root) / "meta" / "task_metadata.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "version": 1,
+        "episodes": [
+            {
+                "episode_index": index,
+                "source_episode_id": (manifest or {}).get("source_episode_id")
+                or (manifest or {}).get("episode_id"),
+                "task_id": (manifest or {}).get("task_id"),
+                "task_name": (manifest or {}).get("task_name"),
+                "prompt": (manifest or {}).get("prompt"),
+            }
+            for index, manifest in enumerate(manifests)
+        ],
+    }
+    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+
 def frame_task(config: ConverterConfig, episode: EpisodeData, state: TimedArray) -> str:
     """Task text for one frame: override, else the row's own task, else default."""
     if config.task:
@@ -331,7 +361,7 @@ class McapToLeRobotConverter:
         self.repo_id = repo_id
         self.config = config or ConverterConfig()
         self.reader = reader or self._default_reader(self.config)
-        self.dataset_factory = dataset_factory or self._default_dataset_factory
+        self.dataset_factory = dataset_factory
 
     @staticmethod
     def _default_reader(config: ConverterConfig) -> Any:
@@ -342,7 +372,12 @@ class McapToLeRobotConverter:
         return McapEpisodeReader(config)
 
     @staticmethod
-    def _default_dataset_factory(video_codec: str | None = None, **kwargs: Any) -> DatasetWriter:
+    def _default_dataset_factory(
+        video_codec: str | None = None,
+        image_writer_threads: int = 0,
+        encoder_threads: int | None = None,
+        **kwargs: Any,
+    ) -> DatasetWriter:
         try:
             from lerobot.datasets.lerobot_dataset import LeRobotDataset
         except ImportError as error:
@@ -353,6 +388,14 @@ class McapToLeRobotConverter:
         # against the layout we built, not against lerobot's annotated one.
         kwargs["features"] = copy.deepcopy(kwargs["features"])
         kwargs.update(encoder_kwargs(LeRobotDataset, video_codec))
+        kwargs.update(
+            writer_parallelism_kwargs(
+                LeRobotDataset,
+                kwargs["features"],
+                image_writer_threads,
+                encoder_threads,
+            )
+        )
         return LeRobotDataset.create(**kwargs)
 
     def convert(self) -> Path:
@@ -379,7 +422,7 @@ class McapToLeRobotConverter:
         logger.info(
             "Creating LeRobot v3 dataset at %s (fps=%d, robot_type=%s)", self.output_root, fps, robot_type
         )
-        dataset = self.dataset_factory(
+        factory_kwargs = dict(
             repo_id=self.repo_id,
             root=self.output_root,
             fps=fps,
@@ -388,14 +431,24 @@ class McapToLeRobotConverter:
             use_videos=bool(first_episode.videos),
             video_codec=video_codec,
         )
+        if self.dataset_factory is None:
+            dataset = self._default_dataset_factory(
+                **factory_kwargs,
+                image_writer_threads=self.config.image_writer_threads,
+                encoder_threads=self.config.encoder_threads,
+            )
+        else:
+            dataset = self.dataset_factory(**factory_kwargs)
 
         source_metadata: list[dict[str, Any] | None] = [first_episode.source_metadata]
+        task_manifests: list[dict[str, Any] | None] = [first_episode.episode_meta]
         try:
             self._write_episode(dataset, first_episode, features, fps, first_plan)
             for mcap_path in mcap_files[1:]:
                 episode = self.reader.read(mcap_path)
                 self._write_episode(dataset, episode, features, fps)
                 source_metadata.append(episode.source_metadata)
+                task_manifests.append(episode.episode_meta)
             dataset.finalize()
         except Exception:
             finalize = getattr(dataset, "finalize", None)
@@ -405,14 +458,18 @@ class McapToLeRobotConverter:
                 except Exception:
                     pass
             raise
-        self._write_dialect_metadata(source_metadata, robot_type)
+        self._write_dialect_metadata(source_metadata, task_manifests, robot_type)
         return self.output_root
 
     def _write_dialect_metadata(
-        self, source_metadata: list[dict[str, Any] | None], robot_type: str
+        self,
+        source_metadata: list[dict[str, Any] | None],
+        task_manifests: list[dict[str, Any] | None],
+        robot_type: str,
     ) -> None:
-        """Write the XTac provenance files the LeRobot writer does not produce."""
+        """Write source task identities plus any XTac provenance LeRobot omits."""
         if self.config.dialect != DIALECT_XTAC:
+            _write_task_metadata(self.output_root, task_manifests)
             return
         from .xtac import write_xtac_metadata
 
