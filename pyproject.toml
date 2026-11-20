@@ -28,6 +28,11 @@ requires-python = ">=3.12"
 # it. `>=0.5.1` still accepts the xense-taccap-lerobot fork (0.5.1+xtac.0.0.6):
 # PEP 440 sorts a local version above the plain release.
 #
+# RGB lossless video in the XTac -> LeRobot projection needs RGBEncoderConfig,
+# which only 0.6.x has. On 0.5.x that projection is written with the source
+# codec instead (mcap2lerobot.converter.video_writer_kwargs); everything else,
+# source preservation and exact restoration included, works on the whole range.
+#
 # av and numpy stay on the ranges lerobot itself declares rather than tightening
 # past them: `av==15.1.0` would block lerobot from moving anywhere inside 15.x.
 #
