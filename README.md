@@ -66,6 +66,17 @@ fork (`0.5.1+xtac.0.0.6`) still satisfies the range, so installing into an
 environment that already has it leaves it in place: PEP 440 sorts a local
 version above the plain release.
 
+One thing depends on which end of the range is installed. Writing the XTac →
+LeRobot projection with RGB lossless video needs `RGBEncoderConfig`, which only
+0.6.x has. On 0.5.x, the fork included, that projection is written with the
+source codec in `yuv420p`, as it was before, and the converter logs a warning.
+Preserved source files and exact return conversion do not depend on this.
+
+Both MCAP directions default to **XTac**. Complete return conversion preserves
+checksummed source payloads as well as the readable streams/training projection.
+See [XTac lossless round trips](docs/xtac-lossless-roundtrip.md) for commands,
+storage costs, edit/subset handling and legacy CDR compatibility.
+
 ## Unified Python interface
 
 For calling from another system, `xense_dataset_convert` puts one entry point in
@@ -98,10 +109,13 @@ loads torch. `details` carries `total_episodes` / `total_frames` for LeRobot
 targets, read back from `meta/info.json`; no converter returns counts directly,
 so the key is absent rather than guessed when the metadata cannot be read.
 
-One gap: `video_preset` and `video_crf` are not accepted for LeRobot → MCAP.
+`dialect` and `preserve_source` are supported in both MCAP directions.
+`video_preset` and `video_crf` are not accepted for LeRobot → MCAP.
 `lerobot2mcap` reads them from module-level globals rather than taking them as
 arguments, so honouring them here would mean mutating process-wide state. Set
-`lerobot2mcap.VIDEO_ENCODER_CRF` yourself, or use that package's CLI.
+`lerobot2mcap.VIDEO_ENCODER_CRF` yourself, or use that package's CLI for the
+legacy CDR path. XTac exports always use RGB lossless video; the XTac → LeRobot
+projection does on lerobot 0.6.x (see [Which lerobot](#which-lerobot)).
 
 ## The converters
 
